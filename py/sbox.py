@@ -212,12 +212,14 @@ class SeatbeltPolicy:
             "/dev/random",
             "/dev/urandom",
             "/dev/tty",
+            "/dev/ptmx",
             "/dev/stdin",
             "/dev/stdout",
             "/dev/stderr",
             "/dev/fd",
         ]:
             lines.append(f'(allow file-write* (literal "{dev}"))')
+        lines.append('(allow file-write* (regex #"^/dev/ttys[0-9]+$"))')
 
         # User's Library folders
         home_str = self._quote(str(self._home))

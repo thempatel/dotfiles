@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Usage: ./setup.sh [section...]
+# Sections: brew mise deno pre-commit setup stow. No args runs all of them in that order.
 
 set -e
 export PATH="$HOME/.local/bin:$PATH"
@@ -8,6 +10,15 @@ export DOTFILES_HOME="$THIS_DIR"
 export MISE_GLOBAL_CONFIG_ROOT="$DOTFILES_HOME"
 export MISE_GLOBAL_CONFIG_FILE="$MISE_GLOBAL_CONFIG_ROOT/mise.toml"
 export MISE_TRUSTED_CONFIG_PATHS="$MISE_GLOBAL_CONFIG_FILE"
+
+SECTIONS=(brew mise deno pre-commit setup stow)
+
+for section in "$@"; do
+  if [[ " ${SECTIONS[*]} " != *" $section "* ]]; then
+    echo "unknown section: $section (expected one of: ${SECTIONS[*]})" >&2
+    exit 1
+  fi
+done
 
 cd "$DOTFILES_HOME"
 
@@ -32,16 +43,37 @@ if ! command -v mise &> /dev/null; then
 fi
 eval "$(mise activate bash)"
 
-./brew/install.sh
+run_brew() {
+  ./brew/install.sh
+}
 
-mise i
-deno install
-pre-commit install
+run_mise() {
+  mise i
+}
 
-for setup in setup/*; do
-  echo "> $setup"
-  $setup
+run_deno() {
+  deno install
+}
+
+run_pre-commit() {
+  pre-commit install
+}
+
+run_setup() {
+  for setup in setup/*; do
+    echo "> $setup"
+    $setup
+  done
+}
+
+run_stow() {
+  $DOTFILES_HOME/bin/stow! -yc ./stow.yaml
+}
+
+if [[ $# -eq 0 ]]; then
+  set -- "${SECTIONS[@]}"
+fi
+
+for section in "$@"; do
+  "run_$section"
 done
-
-
-$DOTFILES_HOME/bin/stow! -yc ./stow.yaml

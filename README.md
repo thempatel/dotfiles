@@ -1,7 +1,3 @@
-Hey there!
-
-This is my dotfiles repo. Most of it is a work in progress!
-
 ## How it works
 
 Config files live in this repo, not in their usual places. Each top-level folder (`zsh/`, `nvim/`, `git/`, ...) holds one tool's config. [GNU Stow](https://www.gnu.org/software/stow/) symlinks those files to where the tool expects them (`~`, `~/.config/...`). `stow.yaml` maps each folder to its target, and `bin/stow!` (a wrapper in `ts/stow.ts`) runs Stow over it.

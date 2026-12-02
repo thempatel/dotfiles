@@ -7,7 +7,7 @@
 #   -w path: allow write access to path (repeatable)
 #   -W path: allow write access to path and any path sharing its prefix (repeatable)
 #   -d path: deny read/write access to path (repeatable)
-#   agent: claude (default), codex, etc.
+#   agent: claude (default), codex, agy
 #   Use -- before agent args that start with - to prevent them being parsed as sbox-agent flags.
 
 set -e
@@ -28,7 +28,7 @@ while getopts "w:W:d:" opt; do
 done
 shift $((OPTIND - 1))
 
-KNOWN_AGENTS="claude codex"
+KNOWN_AGENTS="claude codex agy"
 if [[ -n "$1" && " $KNOWN_AGENTS " == *" $1 "* ]]; then
   AGENT="$1"
   shift
@@ -79,6 +79,9 @@ case "$AGENT" in
     # Disable codex's inner Seatbelt sandbox — nested sandbox-exec is not
     # allowed by macOS, and our outer sbox already provides isolation.
     AGENT_ARGS=(--dangerously-bypass-approvals-and-sandbox)
+    ;;
+  agy)
+    AGENT_ARGS=(--dangerously-skip-permissions)
     ;;
 esac
 

@@ -11,7 +11,9 @@ registered to the repo, still detached (one on a branch holds someone's work,
 e.g. a draft PR waiting for review), no modified tracked files, and either no
 Herdr app space open on it or one whose agents are fresh (idle Claude sessions
 that haven't replied yet, e.g. just after /clear). Worktrees with a fresh space are
-preferred, then closed ones, then a new wk-N. The worktree is opened with `hd`,
+preferred, then closed ones, then a new wk-N. With --name or --settings only
+closed ones are reused: hd applies those to a new space's agent, and an open
+space keeps its agent as it is. The worktree is opened with `hd`,
 which gives the prompt to the agent in its agent tab. In the prompt box, enter sends and shift+enter (or ctrl+j) adds a
 new line. An empty prompt starts the agent with no message; Esc cancels.
 
@@ -233,8 +235,11 @@ def is_worktree_clean(wt_dir: Path, repo: Path) -> bool:
     return not status.strip()
 
 
-def find_worktree_dir(repo: Path) -> tuple[Path, bool]:
+def find_worktree_dir(repo: Path, new_agent: bool = False) -> tuple[Path, bool]:
     """A free worktree to reuse, or the next unused wk-N path.
+
+    new_agent: the agent needs its own name or settings, which only a new space
+    gets, so a worktree with a space open is not reused.
 
     Returns (path, reusable).
     """
@@ -251,7 +256,7 @@ def find_worktree_dir(repo: Path) -> tuple[Path, bool]:
         open_ws, fresh = app_workspaces()
         with_fresh = [d for _, d in slots if open_ws.get(str(d)) in fresh]
         closed = [d for _, d in slots if str(d) not in open_ws]
-        for d in with_fresh + closed:
+        for d in closed if new_agent else with_fresh + closed:
             if is_worktree_clean(d, repo):
                 return d, True
 
@@ -310,13 +315,13 @@ def ask_prompt() -> str:
     return text.strip()
 
 
-def ensure_detached_worktree(repo: Path) -> Path:
+def ensure_detached_worktree(repo: Path, new_agent: bool = False) -> Path:
     """A worktree with a detached checkout of the latest default branch."""
     WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
     refresh_default_branch(repo)
     base = default_start_point(repo)
 
-    wt_dir, reusable = find_worktree_dir(repo)
+    wt_dir, reusable = find_worktree_dir(repo, new_agent)
     if reusable:
         git_run(wt_dir, "switch", "--detach", base)
     else:
@@ -373,9 +378,11 @@ def main(
         sys.exit(f"Error: {repo_arg} is not a git repository")
     repo = resolve_root_repo(repo_arg)
 
+    new_agent = bool(name or settings)
+
     # --free is a query: no prune, no fetch, no worktree created.
     if free:
-        wt_dir, reusable = find_worktree_dir(repo)
+        wt_dir, reusable = find_worktree_dir(repo, new_agent)
         print(wt_dir if reusable else "None")
         raise typer.Exit(0 if reusable else 1)
 
@@ -386,7 +393,7 @@ def main(
             return
 
     git_run(repo, "worktree", "prune")
-    wt_dir = ensure_detached_worktree(repo)
+    wt_dir = ensure_detached_worktree(repo, new_agent)
 
     envrc = wt_dir / ".envrc"
     if envrc.is_file():

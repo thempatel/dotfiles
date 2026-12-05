@@ -36,6 +36,9 @@ ff = only
 
 [init]
 defaultBranch = main
+# New repos use SHA-256 object ids. A SHA-256 repo can only push to a remote
+# that is also SHA-256, and git can't convert a repo in place.
+defaultObjectFormat = sha256
 
 [diff]
 # Detect copies as well as renames.

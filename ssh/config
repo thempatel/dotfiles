@@ -2,3 +2,5 @@ Host *
     UseKeychain yes
     AddKeysToAgent yes
     IdentityFile ~/.ssh/id_ed25519
+    # macOS /etc/ssh/crypto/apple.conf puts P-256 first; this keeps the post-quantum hybrids first instead
+    KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512

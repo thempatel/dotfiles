@@ -7,15 +7,17 @@
 
 The worktree is checked out detached at the latest default branch. Worktrees live
 in $CODE_ROOT/worktrees/<repo>-wk-N. A worktree is reused when it is free:
-registered to the repo, no modified tracked files, and either no Herdr app space
-open on it or one whose agents are fresh (idle Claude sessions that haven't
-replied yet, e.g. just after /clear). Worktrees with a fresh space are
+registered to the repo, still detached (one on a branch holds someone's work,
+e.g. a draft PR waiting for review), no modified tracked files, and either no
+Herdr app space open on it or one whose agents are fresh (idle Claude sessions
+that haven't replied yet, e.g. just after /clear). Worktrees with a fresh space are
 preferred, then closed ones, then a new wk-N. The worktree is opened with `hd`,
 which gives the prompt to the agent in its agent tab. In the prompt box, enter sends and shift+enter (or ctrl+j) adds a
 new line. An empty prompt starts the agent with no message; Esc cancels.
 
 With --prompt, wk skips the prompt box. The app's agents are matched to their
-Claude sessions by the folder Claude runs in.
+Claude sessions by the folder Claude runs in. --background, --name and
+--settings are passed to `hd`. wk prints `worktree: <path>` before opening it.
 """
 
 import json
@@ -203,7 +205,7 @@ def run_json(*cmd: str) -> dict | None:
 
 
 def is_worktree_clean(wt_dir: Path, repo: Path) -> bool:
-    """Registered as a worktree of repo, with no modified tracked files."""
+    """Registered as a worktree of repo, detached, with no modified tracked files."""
     # A directory matching the -wk-N name is not necessarily a worktree of this repo:
     # git status in a plain directory prints nothing, which would read as clean.
     try:
@@ -215,6 +217,11 @@ def is_worktree_clean(wt_dir: Path, repo: Path) -> bool:
     if wt_common != git(
         repo, "rev-parse", "--path-format=absolute", "--git-common-dir"
     ):
+        return False
+
+    # wk leaves worktrees detached; a branch checked out means an agent made it
+    # for work in progress, which reuse would switch away from.
+    if git_ok(wt_dir, "symbolic-ref", "-q", "HEAD"):
         return False
 
     status = subprocess.run(
@@ -334,6 +341,25 @@ def main(
             "--prompt", "-p", help="Message for the agent; skips the prompt box."
         ),
     ] = None,
+    background: Annotated[
+        bool,
+        typer.Option(
+            "--background", help="Open the space without showing it (passed to hd)."
+        ),
+    ] = False,
+    name: Annotated[
+        str | None,
+        typer.Option(
+            "--name", help="Claude session name for the agent (passed to hd)."
+        ),
+    ] = None,
+    settings: Annotated[
+        str | None,
+        typer.Option(
+            "--settings",
+            help="Claude settings file or JSON for the agent (passed to hd).",
+        ),
+    ] = None,
 ) -> None:
     if free and not repo_path:
         sys.exit("Error: --free requires <repo-path>")
@@ -369,6 +395,13 @@ def main(
     hd_args = ["hd", str(wt_dir)]
     if prompt:
         hd_args += ["--prompt", prompt]
+    if background:
+        hd_args.append("--background")
+    if name:
+        hd_args += ["--name", name]
+    if settings:
+        hd_args += ["--settings", settings]
+    print(f"worktree: {wt_dir}", flush=True)
     os.execvp("hd", hd_args)
 
 

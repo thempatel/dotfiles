@@ -15,6 +15,11 @@ added).
 With --prompt, a new space's agent starts with that text as its first message.
 In a space that is already open, the text is sent to the agent in its agent
 tab, whatever that agent is doing.
+
+With --background, the space is made or updated without being shown and the
+app isn't brought to the front. --name and --settings are passed to a new
+space's Claude agent (`claude --name`, `claude --settings`); a space that is
+already open keeps its agent as it is.
 """
 
 import hashlib
@@ -49,8 +54,19 @@ def path_hash(path: str) -> str:
 
 # (label, program run in the tab, or None for a plain shell)
 TABS = [("agent", ["sbox-agent"]), ("term", None), ("nvim", ["nvim"])]
-# The agent tab's program when it starts with a prompt, which goes after it.
-AGENT_PROMPT_ARGV = ["sbox-agent", "claude", "--"]
+
+
+def agent_argv(prompt: bool, name: str | None, settings: str | None) -> list[str]:
+    """The agent tab's program. With a prompt, the app appends it after `--`."""
+    claude_args = []
+    if name:
+        claude_args += ["--name", name]
+    if settings:
+        claude_args += ["--settings", settings]
+    if not prompt and not claude_args:
+        return TABS[0][1]
+    argv = ["sbox-agent", "claude", *claude_args]
+    return [*argv, "--"] if prompt else argv
 
 
 def shell_command(argv: list[str] | None) -> str | None:
@@ -144,14 +160,21 @@ def app_add_tab(space_id: str, path: str, label: str, argv: list[str] | None) ->
     return app_do("tab.new", **args)["tab"]
 
 
-def app_create_space(path: str, prompt: str | None) -> str:
-    (agent_label, agent_argv), *rest = TABS
-    args = {"folder": path, "tab": agent_label, "machine": ""}
+def app_create_space(
+    path: str, prompt: str | None, name: str | None, settings: str | None, focus: bool
+) -> str:
+    (agent_label, _), *rest = TABS
+    args = {
+        "folder": path,
+        "tab": agent_label,
+        "machine": "",
+        "argv": agent_argv(bool(prompt), name, settings),
+    }
     # The app passes the task to the program as its last argument.
     if prompt:
-        args |= {"argv": AGENT_PROMPT_ARGV, "task": prompt}
-    else:
-        args["argv"] = agent_argv
+        args["task"] = prompt
+    if not focus:
+        args["focus"] = False
     space_id = app_do("space.new", **args)["space"]
     for tab_label, argv in rest:
         app_add_tab(space_id, path, tab_label, argv)
@@ -165,7 +188,7 @@ def app_shell_is_idle(terminal: str) -> bool:
 
 # An untagged space wasn't made by hd (e.g. one made in the app). Its first tab
 # that isn't one of hd's becomes the agent tab, and the hd tabs it lacks are added.
-def app_add_missing_tabs(space: dict, path: str) -> None:
+def app_add_missing_tabs(space: dict, path: str, focus: bool) -> None:
     by_label = {t["name"]: t["id"] for t in space["tabs"]}
     (agent_label, agent_argv), *rest = TABS
 
@@ -192,11 +215,12 @@ def app_add_missing_tabs(space: dict, path: str) -> None:
     for tab_label, argv in rest:
         if tab_label not in by_label:
             app_add_tab(space["id"], path, tab_label, argv)
-    app_do("tab.select", id=by_label[agent_label])
+    if focus:
+        app_do("tab.select", id=by_label[agent_label])
 
 
-def app_prompt_agent(space_id: str, prompt: str | None) -> None:
-    """Send prompt to the agent in an open space and show it."""
+def app_prompt_agent(space_id: str, prompt: str | None, focus: bool) -> None:
+    """Send prompt to the agent in an open space, and show it unless focus is off."""
     if not prompt:
         return
     agents = [
@@ -220,24 +244,33 @@ def app_prompt_agent(space_id: str, prompt: str | None) -> None:
     if sent.returncode != 0:
         print("hd: the agent did not accept the prompt; not sent", file=sys.stderr)
         return
-    app_do("agent.focus", terminal=terminal)
+    if focus:
+        app_do("agent.focus", terminal=terminal)
 
 
-def open_in_app(path: str, prompt: str | None) -> None:
+def open_in_app(
+    path: str,
+    prompt: str | None,
+    name: str | None = None,
+    settings: str | None = None,
+    background: bool = False,
+) -> None:
     ensure_app()
+    focus = not background
     if found := app_find_space(path):
         space, tagged = found
         space_id = space["id"]
-        app_do("space.select", id=space_id)
+        if focus:
+            app_do("space.select", id=space_id)
         if not tagged:
-            app_add_missing_tabs(space, path)
-        app_prompt_agent(space_id, prompt)
+            app_add_missing_tabs(space, path, focus)
+        app_prompt_agent(space_id, prompt, focus)
     else:
-        space_id = app_create_space(path, prompt)
+        space_id = app_create_space(path, prompt, name, settings, focus)
     app_tag(space_id, path)
 
     # From a terminal outside the app, bring the app's window to the front.
-    if os.environ.get("__CFBundleIdentifier") != APP_BUNDLE:
+    if focus and os.environ.get("__CFBundleIdentifier") != APP_BUNDLE:
         subprocess.run(["open", "-b", APP_BUNDLE], check=True)
 
 
@@ -248,10 +281,26 @@ def main(
         str | None,
         typer.Option("--prompt", "-p", help="Message for the space's agent."),
     ] = None,
+    name: Annotated[
+        str | None,
+        typer.Option("--name", help="Session name for a new space's Claude agent."),
+    ] = None,
+    settings: Annotated[
+        str | None,
+        typer.Option(
+            "--settings", help="Settings file or JSON for a new space's Claude agent."
+        ),
+    ] = None,
+    background: Annotated[
+        bool,
+        typer.Option(
+            "--background", help="Don't show the space or bring the app to the front."
+        ),
+    ] = False,
 ) -> None:
     if not os.path.isdir(dir):
         sys.exit(f"Error: {dir} is not a directory")
-    open_in_app(os.path.abspath(dir), prompt)
+    open_in_app(os.path.abspath(dir), prompt, name, settings, background)
 
 
 if __name__ == "__main__":

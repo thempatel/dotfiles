@@ -20,6 +20,11 @@ new line. An empty prompt starts the agent with no message; Esc cancels.
 With --prompt, wk skips the prompt box. The app's agents are matched to their
 Claude sessions by the folder Claude runs in. --background, --name and
 --settings are passed to `hd`. wk prints `worktree: <path>` before opening it.
+
+With --no-open, wk only prepares the worktree and prints it: no prompt box, no
+space. Only worktrees with no space open are reused, as with --name. --branch
+checks out a new branch there (reset if it exists), which also keeps the
+worktree from being reused while an agent with no space works in it.
 """
 
 import json
@@ -365,6 +370,16 @@ def main(
             help="Claude settings file or JSON for the agent (passed to hd).",
         ),
     ] = None,
+    no_open: Annotated[
+        bool,
+        typer.Option(
+            "--no-open", help="Prepare the worktree and print it; open no space."
+        ),
+    ] = False,
+    branch: Annotated[
+        str | None,
+        typer.Option("--branch", help="Check out this new branch in the worktree."),
+    ] = None,
 ) -> None:
     if free and not repo_path:
         sys.exit("Error: --free requires <repo-path>")
@@ -378,7 +393,7 @@ def main(
         sys.exit(f"Error: {repo_arg} is not a git repository")
     repo = resolve_root_repo(repo_arg)
 
-    new_agent = bool(name or settings)
+    new_agent = bool(name or settings or no_open)
 
     # --free is a query: no prune, no fetch, no worktree created.
     if free:
@@ -386,7 +401,7 @@ def main(
         print(wt_dir if reusable else "None")
         raise typer.Exit(0 if reusable else 1)
 
-    if prompt is None:
+    if prompt is None and not no_open:
         try:
             prompt = ask_prompt()
         except Cancelled:
@@ -395,9 +410,16 @@ def main(
     git_run(repo, "worktree", "prune")
     wt_dir = ensure_detached_worktree(repo, new_agent)
 
+    if branch:
+        git_run(wt_dir, "switch", "-C", branch)
+
     envrc = wt_dir / ".envrc"
     if envrc.is_file():
         subprocess.run(["direnv", "allow", str(envrc)], check=True)
+
+    if no_open:
+        print(f"worktree: {wt_dir}", flush=True)
+        return
 
     hd_args = ["hd", str(wt_dir)]
     if prompt:

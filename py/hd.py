@@ -17,9 +17,10 @@ In a space that is already open, the text is sent to the agent in its agent
 tab, whatever that agent is doing.
 
 With --background, the space is made or updated without being shown and the
-app isn't brought to the front. --name and --settings are passed to a new
-space's Claude agent (`claude --name`, `claude --settings`); a space that is
-already open keeps its agent as it is.
+app isn't brought to the front. --name, --settings and --resume are passed to a
+new space's Claude agent (`claude --name`, `claude --settings`, `claude
+--resume`, which continues an earlier session); a space that is already open
+keeps its agent as it is.
 """
 
 import hashlib
@@ -56,9 +57,11 @@ def path_hash(path: str) -> str:
 TABS = [("agent", ["sbox-agent"]), ("term", None), ("nvim", ["nvim"])]
 
 
-def agent_argv(prompt: bool, name: str | None, settings: str | None) -> list[str]:
+def agent_argv(
+    prompt: bool, name: str | None, settings: str | None, resume: str | None = None
+) -> list[str]:
     """The agent tab's program. With a prompt, the app appends it after `--`."""
-    claude_args = []
+    claude_args = ["--resume", resume] if resume else []
     if name:
         claude_args += ["--name", name]
     if settings:
@@ -161,14 +164,19 @@ def app_add_tab(space_id: str, path: str, label: str, argv: list[str] | None) ->
 
 
 def app_create_space(
-    path: str, prompt: str | None, name: str | None, settings: str | None, focus: bool
+    path: str,
+    prompt: str | None,
+    name: str | None,
+    settings: str | None,
+    focus: bool,
+    resume: str | None = None,
 ) -> str:
     (agent_label, _), *rest = TABS
     args = {
         "folder": path,
         "tab": agent_label,
         "machine": "",
-        "argv": agent_argv(bool(prompt), name, settings),
+        "argv": agent_argv(bool(prompt), name, settings, resume),
     }
     # The app passes the task to the program as its last argument.
     if prompt:
@@ -254,6 +262,7 @@ def open_in_app(
     name: str | None = None,
     settings: str | None = None,
     background: bool = False,
+    resume: str | None = None,
 ) -> None:
     ensure_app()
     focus = not background
@@ -266,7 +275,7 @@ def open_in_app(
             app_add_missing_tabs(space, path, focus)
         app_prompt_agent(space_id, prompt, focus)
     else:
-        space_id = app_create_space(path, prompt, name, settings, focus)
+        space_id = app_create_space(path, prompt, name, settings, focus, resume)
     app_tag(space_id, path)
 
     # From a terminal outside the app, bring the app's window to the front.
@@ -297,10 +306,16 @@ def main(
             "--background", help="Don't show the space or bring the app to the front."
         ),
     ] = False,
+    resume: Annotated[
+        str | None,
+        typer.Option(
+            "--resume", help="Claude session id a new space's agent continues."
+        ),
+    ] = None,
 ) -> None:
     if not os.path.isdir(dir):
         sys.exit(f"Error: {dir} is not a directory")
-    open_in_app(os.path.abspath(dir), prompt, name, settings, background)
+    open_in_app(os.path.abspath(dir), prompt, name, settings, background, resume)
 
 
 if __name__ == "__main__":

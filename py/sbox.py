@@ -16,6 +16,7 @@ Examples:
 
 from __future__ import annotations
 
+import ctypes
 import os
 import platform
 import shutil
@@ -337,6 +338,14 @@ def unresolved_abs_path(p: str) -> Path:
     return Path(os.path.abspath(os.path.expanduser(p)))
 
 
+def is_sandboxed() -> bool:
+    """Return True if this process already runs under a Seatbelt sandbox."""
+    check = ctypes.CDLL("/usr/lib/libSystem.dylib").sandbox_check
+    check.restype = ctypes.c_int
+    check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    return check(os.getpid(), None, 0) != 0
+
+
 def ensure_paths_exist(paths: list[Path]) -> None:
     """Ensure files exist so Seatbelt can reference them."""
     for p in paths:
@@ -410,6 +419,18 @@ def main(
     if not command:
         typer.echo("Error: No command specified after --", err=True)
         raise typer.Exit(1)
+
+    # macOS gives a process at most one sandbox: sandbox_apply fails with
+    # EPERM inside one, whatever its profile allows. A child inherits its
+    # parent's sandbox, so run the command directly. It gets exactly the
+    # parent's permissions; this call's rules can neither widen nor narrow them.
+    if is_sandboxed():
+        typer.echo(
+            "sbox: already sandboxed; running under the parent sandbox, "
+            "this call's path rules are ignored",
+            err=True,
+        )
+        os.execvp(command[0], command)
 
     # Resolve paths
     pwd = Path.cwd().resolve()

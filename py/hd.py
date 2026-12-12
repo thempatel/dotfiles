@@ -20,7 +20,9 @@ With --background, the space is made or updated without being shown and the
 app isn't brought to the front. --name, --settings and --resume are passed to a
 new space's Claude agent (`claude --name`, `claude --settings`, `claude
 --resume`, which continues an earlier session); a space that is already open
-keeps its agent as it is.
+keeps its agent as it is. With --harness codex or agy, a new space's agent is
+that CLI instead, continuing the --resume session (`codex resume`, `agy
+--conversation`).
 """
 
 import hashlib
@@ -57,10 +59,20 @@ def path_hash(path: str) -> str:
 TABS = [("agent", ["sbox-agent"]), ("term", None), ("nvim", ["nvim"])]
 
 
+# How each harness continues an earlier session.
+RESUME = {"codex": ["resume"], "agy": ["--conversation"]}
+
+
 def agent_argv(
-    prompt: bool, name: str | None, settings: str | None, resume: str | None = None
+    prompt: bool,
+    name: str | None,
+    settings: str | None,
+    resume: str | None = None,
+    harness: str = "claude",
 ) -> list[str]:
     """The agent tab's program. With a prompt, the app appends it after `--`."""
+    if harness != "claude":
+        return ["sbox-agent", harness, *([*RESUME[harness], resume] if resume else [])]
     claude_args = ["--resume", resume] if resume else []
     if name:
         claude_args += ["--name", name]
@@ -170,13 +182,14 @@ def app_create_space(
     settings: str | None,
     focus: bool,
     resume: str | None = None,
+    harness: str = "claude",
 ) -> str:
     (agent_label, _), *rest = TABS
     args = {
         "folder": path,
         "tab": agent_label,
         "machine": "",
-        "argv": agent_argv(bool(prompt), name, settings, resume),
+        "argv": agent_argv(bool(prompt), name, settings, resume, harness),
     }
     # The app passes the task to the program as its last argument.
     if prompt:
@@ -263,6 +276,7 @@ def open_in_app(
     settings: str | None = None,
     background: bool = False,
     resume: str | None = None,
+    harness: str = "claude",
 ) -> None:
     ensure_app()
     focus = not background
@@ -275,7 +289,9 @@ def open_in_app(
             app_add_missing_tabs(space, path, focus)
         app_prompt_agent(space_id, prompt, focus)
     else:
-        space_id = app_create_space(path, prompt, name, settings, focus, resume)
+        space_id = app_create_space(
+            path, prompt, name, settings, focus, resume, harness
+        )
     app_tag(space_id, path)
 
     # From a terminal outside the app, bring the app's window to the front.
@@ -308,14 +324,25 @@ def main(
     ] = False,
     resume: Annotated[
         str | None,
-        typer.Option(
-            "--resume", help="Claude session id a new space's agent continues."
-        ),
+        typer.Option("--resume", help="Session id a new space's agent continues."),
     ] = None,
+    harness: Annotated[
+        str,
+        typer.Option(
+            "--harness",
+            help="Agent a new space runs with --resume: claude, codex or agy.",
+        ),
+    ] = "claude",
 ) -> None:
     if not os.path.isdir(dir):
         sys.exit(f"Error: {dir} is not a directory")
-    open_in_app(os.path.abspath(dir), prompt, name, settings, background, resume)
+    if harness not in ("claude", *RESUME):
+        sys.exit(f"Error: --harness must be claude, codex or agy, not {harness}")
+    if harness != "claude" and prompt:
+        sys.exit("Error: --prompt works only with the claude harness")
+    open_in_app(
+        os.path.abspath(dir), prompt, name, settings, background, resume, harness
+    )
 
 
 if __name__ == "__main__":

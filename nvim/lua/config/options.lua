@@ -95,16 +95,17 @@ vim.opt.viewoptions = {
 vim.opt.showmatch = false
 vim.opt.shortmess:append({ W = true, I = true, c = true, C = true })
 vim.opt.showmode = false -- Dont show mode since we have a statusline
-vim.opt.formatoptions = vim.opt.formatoptions
-    - "a"                -- Auto formatting is BAD.
-    - "t"                -- Don't auto format my code. I got linters for that.
-    - "c"                -- Don't auto-wrap comments to textwidth either
-    + "q"                -- Allow formatting comments w/ gq
-    - "o"                -- O and o, don't continue comments
-    + "r"                -- But do continue when pressing enter.
-    + "n"                -- Indent past the formatlistpat, not underneath it.
-    + "j"                -- Auto-remove comments if possible.
-    - "2"                -- I'm not in gradeschool anymore
+vim.opt.formatoptions:remove({
+  "a", -- Auto formatting is BAD.
+  "t", -- Don't auto format my code. I got linters for that.
+  "c", -- Don't auto-wrap comments to textwidth either
+  "o", -- O and o, don't continue comments
+  "2", -- I'm not in gradeschool anymore
+})
+vim.opt.formatoptions:append("q") -- Allow formatting comments w/ gq
+vim.opt.formatoptions:append("r") -- But do continue when pressing enter.
+vim.opt.formatoptions:append("n") -- Indent past the formatlistpat, not underneath it.
+vim.opt.formatoptions:append("j") -- Auto-remove comments if possible.
 
 if vim.fn.executable("rg") then
   -- if ripgrep installed, use that as a grepper

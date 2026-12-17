@@ -65,7 +65,7 @@ local function open_annotation_buf(header, callback)
 
   vim.api.nvim_create_autocmd("BufWriteCmd", {
     group = group,
-    buffer = buf,
+    buf = buf,
     callback = function()
       local lines = vim.api.nvim_buf_get_lines(buf, 1, -1, false)
       -- trim trailing empty lines
@@ -89,7 +89,7 @@ local function open_annotation_buf(header, callback)
 
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
-    buffer = buf,
+    buf = buf,
     callback = function()
       vim.api.nvim_del_augroup_by_id(group)
       if vim.api.nvim_buf_is_valid(buf) then

@@ -6,7 +6,7 @@ vim.api.nvim_create_autocmd("VimResized", {
 -- Highlighted Yank
 vim.api.nvim_create_autocmd({ "TextYankPost" }, {
   callback = function()
-    vim.hl.on_yank({ higroup = "Visual", timeout = 200 })
+    vim.hl.hl_op({ higroup = "Visual", timeout = 200 })
   end,
 })
 

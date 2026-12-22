@@ -17,8 +17,6 @@ targets:
     target: "~/Library/Application Support/lazygit"
   - source: tmux
     target: "~"
-  - source: sesh
-    target: "~/.config/sesh"
   - source: starship
     target: "~/.config"
   - source: "ssh"

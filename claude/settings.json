@@ -1,7 +1,6 @@
 {
   "cleanupPeriodDays": 365,
   "includeCoAuthoredBy": false,
-  "model": "opus",
   "alwaysThinkingEnabled": true,
   "modelSettings": {
     "claude-opus-5-5": {
@@ -11,6 +10,7 @@
   "tui": "fullscreen",
   "showThinkingSummaries": true,
   "skipDangerousModePermissionPrompt": true,
-  "autoUpdates": true,
-  "theme": "dark-daltonized"
+  "theme": "dark-daltonized",
+  "switchModelsOnFlag": false,
+  "autoUpdates": true
 }

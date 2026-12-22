@@ -5,7 +5,7 @@
 # ///
 """hd - switch to the Herdr app space for a directory, or create one.
 
-A new space gets three tabs: agent (runs sbox-agent), term (a shell) and nvim.
+A new space gets three tabs: agent (runs sbox-agent agy), term (a shell) and nvim.
 Spaces are left unnamed, so the app names them after their folder and nests a
 git worktree's space under its repo. An open space is found by the path hash hd
 puts on its terminals as an hc label, or by its folder for an untagged space
@@ -17,12 +17,12 @@ In a space that is already open, the text is sent to the agent in its agent
 tab, whatever that agent is doing.
 
 With --background, the space is made or updated without being shown and the
-app isn't brought to the front. --name, --settings and --resume are passed to a
-new space's Claude agent (`claude --name`, `claude --settings`, `claude
---resume`, which continues an earlier session); a space that is already open
-keeps its agent as it is. With --harness codex or agy, a new space's agent is
-that CLI instead, continuing the --resume session (`codex resume`, `agy
---conversation`).
+app isn't brought to the front. A new space's agent is agy, or the CLI --harness
+names; a space that is already open keeps its agent as it is. --resume continues
+an earlier session (`agy --conversation`, `claude --resume`, `codex resume`);
+without --harness, a --resume id is taken to be a Claude session. --name and
+--settings are passed only to a Claude agent (`claude --name`, `claude
+--settings`).
 """
 
 import hashlib
@@ -56,11 +56,13 @@ def path_hash(path: str) -> str:
 
 
 # (label, program run in the tab, or None for a plain shell)
-TABS = [("agent", ["sbox-agent"]), ("term", None), ("nvim", ["nvim"])]
+TABS = [("agent", ["sbox-agent", "agy"]), ("term", None), ("nvim", ["nvim"])]
 
 
 # How each harness continues an earlier session.
-RESUME = {"codex": ["resume"], "agy": ["--conversation"]}
+RESUME = {"agy": ["--conversation"], "claude": ["--resume"], "codex": ["resume"]}
+# What goes before the first message, which the app appends as the last argument.
+PROMPT = {"agy": "-i", "claude": "--", "codex": "--"}
 
 
 def agent_argv(
@@ -68,20 +70,18 @@ def agent_argv(
     name: str | None,
     settings: str | None,
     resume: str | None = None,
-    harness: str = "claude",
+    harness: str = "agy",
 ) -> list[str]:
-    """The agent tab's program. With a prompt, the app appends it after `--`."""
-    if harness != "claude":
-        return ["sbox-agent", harness, *([*RESUME[harness], resume] if resume else [])]
-    claude_args = ["--resume", resume] if resume else []
-    if name:
-        claude_args += ["--name", name]
-    if settings:
-        claude_args += ["--settings", settings]
-    if not prompt and not claude_args:
-        return TABS[0][1]
-    argv = ["sbox-agent", "claude", *claude_args]
-    return [*argv, "--"] if prompt else argv
+    """The agent tab's program."""
+    args = [*RESUME[harness], resume] if resume else []
+    if harness == "claude":
+        if name:
+            args += ["--name", name]
+        if settings:
+            args += ["--settings", settings]
+    if prompt:
+        args.append(PROMPT[harness])
+    return ["sbox-agent", harness, *args]
 
 
 def shell_command(argv: list[str] | None) -> str | None:
@@ -182,7 +182,7 @@ def app_create_space(
     settings: str | None,
     focus: bool,
     resume: str | None = None,
-    harness: str = "claude",
+    harness: str = "agy",
 ) -> str:
     (agent_label, _), *rest = TABS
     args = {
@@ -276,7 +276,7 @@ def open_in_app(
     settings: str | None = None,
     background: bool = False,
     resume: str | None = None,
-    harness: str = "claude",
+    harness: str = "agy",
 ) -> None:
     ensure_app()
     focus = not background
@@ -327,19 +327,19 @@ def main(
         typer.Option("--resume", help="Session id a new space's agent continues."),
     ] = None,
     harness: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--harness",
-            help="Agent a new space runs with --resume: claude, codex or agy.",
+            help="Agent a new space runs: agy (default), claude or codex.",
         ),
-    ] = "claude",
+    ] = None,
 ) -> None:
     if not os.path.isdir(dir):
         sys.exit(f"Error: {dir} is not a directory")
-    if harness not in ("claude", *RESUME):
-        sys.exit(f"Error: --harness must be claude, codex or agy, not {harness}")
-    if harness != "claude" and prompt:
-        sys.exit("Error: --prompt works only with the claude harness")
+    # `mc build open` resumes a Claude Worker with --resume and no --harness.
+    harness = harness or ("claude" if resume else "agy")
+    if harness not in RESUME:
+        sys.exit(f"Error: --harness must be agy, claude or codex, not {harness}")
     open_in_app(
         os.path.abspath(dir), prompt, name, settings, background, resume, harness
     )

@@ -71,9 +71,6 @@ AGENT_ARGS=()
 case "$AGENT" in
   claude)
     AGENT_ARGS=(--dangerously-skip-permissions)
-
-    CC_TOOLSHED="$CODE_ROOT/cc-toolshed"
-    [[ -d "$CC_TOOLSHED" ]] && AGENT_ARGS+=(--plugin-dir "$CC_TOOLSHED")
     ;;
   codex)
     # Disable codex's inner Seatbelt sandbox — nested sandbox-exec is not

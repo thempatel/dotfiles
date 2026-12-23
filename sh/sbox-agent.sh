@@ -7,7 +7,7 @@
 #   -w path: allow write access to path (repeatable)
 #   -W path: allow write access to path and any path sharing its prefix (repeatable)
 #   -d path: deny read/write access to path (repeatable)
-#   agent: agy (default), claude, codex
+#   agent: claude (default), codex, agy
 #   Use -- before agent args that start with - to prevent them being parsed as sbox-agent flags.
 
 set -e
@@ -33,7 +33,7 @@ if [[ -n "$1" && " $KNOWN_AGENTS " == *" $1 "* ]]; then
   AGENT="$1"
   shift
 else
-  AGENT="agy"
+  AGENT="claude"
 fi
 
 # All of $HOME is writable; the sandbox exists to protect the OS, not home.

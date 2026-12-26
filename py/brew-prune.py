@@ -1,0 +1,334 @@
+#!/usr/bin/env -S uv run --no-config --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["typer>=0.9.0"]
+# ///
+"""brew-prune - Pick Homebrew packages to uninstall, least recently used first.
+
+Last use is the newest of:
+  typed      a command from the package appears in atuin history
+  used       anything ran its executables or loaded its libraries (access time)
+  opened     the app was opened (Spotlight's last-used date)
+  running    one of its processes is alive right now
+  installed  no use seen since it was installed or last upgraded
+
+Upgrading replaces those files, which loses their access times, so
+"installed" means "unknown before this date", not "never used".
+"""
+
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import typer
+
+DAY = 86400
+# Installing touches the files too, so an access this close to the
+# install time is not evidence of use.
+INSTALL_SLACK = 3600
+
+BREWFILES = Path(__file__).resolve().parent.parent / "brew"
+ATUIN_DB = Path(
+    os.environ.get("ATUIN_DB_PATH", "~/.local/share/atuin/history.db")
+).expanduser()
+MISE_SHIMS = Path("~/.local/share/mise/shims").expanduser()
+
+# Start of a line, or after a pipe, separator, subshell or backtick.
+COMMAND_START = re.compile(r"(?:^|[|;&(`\n])\s*")
+# VAR=value assignments and wrappers that come before the real command.
+PREFIX = re.compile(r"(?:\w+=\S*|sudo|env|time|command|exec|nohup|xargs)\s+")
+WORD = re.compile(r"[^\s|;&()`<>]+")
+
+
+@dataclass
+class Package:
+    name: str
+    kind: str  # "brew" or "cask", as spelled in a Brewfile
+    installed: float
+    roots: list[Path]
+    bins: list[Path] = field(default_factory=list)
+    libs: list[Path] = field(default_factory=list)
+    apps: list[Path] = field(default_factory=list)
+    size_kb: int = 0
+    last: float = 0
+    source: str = ""
+    notes: list[str] = field(default_factory=list)
+
+    def saw(self, when: float, source: str) -> None:
+        if when > self.last:
+            self.last, self.source = when, source
+
+    def owns(self, path: Path) -> bool:
+        real = path.resolve()
+        return any(real.is_relative_to(r.resolve()) for r in self.roots)
+
+
+def output(*cmd: str) -> str:
+    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+
+
+def load_packages(prefix: Path) -> list[Package]:
+    # Only leaves: anything else is needed by another package.
+    leaves = set(output("brew", "leaves").split())
+    info = json.loads(output("brew", "info", "--json=v2", "--installed"))
+    packages = []
+
+    for f in info["formulae"]:
+        if f["full_name"] not in leaves:
+            continue
+        keg = prefix / "opt" / f["name"]
+        p = Package(
+            name=f["full_name"],
+            kind="brew",
+            installed=max((i.get("time") or 0 for i in f["installed"]), default=0),
+            roots=[prefix / "Cellar" / f["name"]],
+        )
+        for sub in ("bin", "sbin"):
+            if (keg / sub).is_dir():
+                p.bins += [b for b in (keg / sub).iterdir() if p.owns(b)]
+        for root, _, files in os.walk(keg / "lib"):
+            p.libs += [Path(root, n) for n in files if n.endswith((".dylib", ".so"))]
+        packages.append(p)
+
+    for c in info["casks"]:
+        p = Package(
+            name=c["full_token"],
+            kind="cask",
+            installed=c.get("installed_time") or 0,
+            roots=[prefix / "Caskroom" / c["token"]],
+        )
+        links = []
+        for artifact in c["artifacts"]:
+            for app in artifact.get("app") or []:
+                if isinstance(app, str):
+                    p.apps.append(Path("/Applications") / Path(app).name)
+            if binary := artifact.get("binary"):
+                target = binary[0]
+                if len(binary) > 1 and isinstance(binary[1], dict):
+                    target = binary[1].get("target", target)
+                target = Path(target)
+                in_app = ".app" in str(target)
+                links.append(
+                    target
+                    if target.is_absolute() and not in_app
+                    else prefix / "bin" / target.name
+                )
+        p.roots += p.apps
+        # Docker Desktop and OrbStack both link `docker`; only the one that
+        # the link points into gets the credit.
+        p.bins = [b for b in links if b.exists() and p.owns(b)]
+        packages.append(p)
+
+    return packages
+
+
+def command_names(line: str):
+    for start in COMMAND_START.finditer(line):
+        pos = start.end()
+        while prefix := PREFIX.match(line, pos):
+            pos = prefix.end()
+        if word := WORD.match(line, pos):
+            yield word.group().rsplit("/", 1)[-1]
+
+
+def atuin_last_used() -> dict[str, float]:
+    if not ATUIN_DB.exists():
+        typer.echo(
+            f"No atuin history at {ATUIN_DB}; using access times only.", err=True
+        )
+        return {}
+    db = sqlite3.connect(f"file:{ATUIN_DB}?mode=ro", uri=True)
+    last: dict[str, float] = {}
+    rows = db.execute(
+        "select command, max(timestamp) from history"
+        " where deleted_at is null group by command"
+    )
+    for command, stamp in rows:
+        for name in command_names(command):
+            last[name] = max(last.get(name, 0), stamp / 1e9)
+    return last
+
+
+def app_last_opened(app: Path) -> float:
+    raw = subprocess.run(
+        ["mdls", "-raw", "-name", "kMDItemLastUsedDate", str(app)],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S %z").timestamp()
+    except ValueError:  # "(null)" when it was never opened
+        return 0
+
+
+def measurable(p: Package) -> bool:
+    return bool(p.bins or p.libs or p.apps)
+
+
+def measure(packages: list[Package]) -> None:
+    typed = atuin_last_used()
+    running = [
+        Path(p) for p in output("ps", "-axo", "comm=").splitlines() if p[:1] == "/"
+    ]
+    running = [p.resolve() for p in running]
+    brewfile = brewfile_entries()
+
+    for p in packages:
+        p.saw(p.installed, "installed")
+        for b in p.bins:
+            p.saw(typed.get(b.name, 0), "typed")
+        for f in p.bins + p.libs:
+            if (
+                f.exists()
+                and (atime := f.stat().st_atime) > p.installed + INSTALL_SLACK
+            ):
+                p.saw(atime, "used")
+        for app in p.apps:
+            p.saw(app_last_opened(app), "opened")
+        if any(p.owns(r) for r in running):
+            p.saw(time.time(), "running")
+
+        if (p.kind, p.name) in brewfile:
+            p.notes.append("in Brewfile")
+        if not measurable(p):
+            p.notes.append("use can't be seen")
+        if p.apps and not any(app.exists() for app in p.apps):
+            p.notes.append("app already deleted")
+        short = p.name.rsplit("/", 1)[-1].split("@")[0]
+        if any(b.name == short and (MISE_SHIMS / b.name).exists() for b in p.bins):
+            p.notes.append("mise has it too")
+
+    roots = {str(r): p for p in packages for r in p.roots if r.exists()}
+    # du exits non-zero if it can't read some file; the totals are still usable.
+    sizes = subprocess.run(
+        ["du", "-sk", *roots], capture_output=True, text=True, check=False
+    ).stdout
+    for line in sizes.splitlines():
+        kb, root = line.split("\t", 1)
+        roots[root].size_kb += int(kb)
+
+
+def brewfile_entries() -> set[tuple[str, str]]:
+    entry = re.compile(r'^\s*(brew|cask)\s+"([^"]+)"', re.MULTILINE)
+    return {
+        m.groups()
+        for f in BREWFILES.glob("Brewfile*")
+        for m in entry.finditer(f.read_text())
+    }
+
+
+def remove_from_brewfiles(gone: list[Package]) -> None:
+    for f in sorted(BREWFILES.glob("Brewfile*")):
+        old = f.read_text()
+        new = old
+        for p in gone:
+            new = re.sub(
+                rf'^\s*{p.kind}\s+"{re.escape(p.name)}".*\n?',
+                "",
+                new,
+                flags=re.MULTILINE,
+            )
+        if new != old:
+            f.write_text(new)
+            typer.echo(f"Removed from {f}")
+
+
+def is_proposed(p: Package, days: int) -> bool:
+    idle = time.time() - p.last > days * DAY
+    return idle and measurable(p) and "in Brewfile" not in p.notes
+
+
+def human_size(kb: int) -> str:
+    return f"{kb / 1024**2:.1f} GB" if kb >= 1024**2 else f"{kb / 1024:.0f} MB"
+
+
+def label(p: Package, width: int) -> str:
+    # No commas: gum splits --selected on them.
+    date = datetime.fromtimestamp(p.last).strftime("%Y-%m-%d") if p.last else "unknown"
+    row = f"{p.name:<{width}}  {date:<10}  {p.source:<9}  {human_size(p.size_kb):>7}"
+    notes = (["cask"] if p.kind == "cask" else []) + p.notes
+    return f"{row}  {' · '.join(notes)}".rstrip()
+
+
+def main(
+    days: int = typer.Option(
+        90, "--days", "-d", min=0, help="Preselect packages unused this long."
+    ),
+    list_only: bool = typer.Option(
+        False, "--list", "-l", help="Print the ranking and exit."
+    ),
+) -> None:
+    prefix = Path(output("brew", "--prefix").strip())
+    packages = load_packages(prefix)
+    measure(packages)
+    packages.sort(key=lambda p: p.last)
+
+    width = max((len(p.name) for p in packages), default=0)
+    rows = {label(p, width): p for p in packages}
+    proposed = [row for row, p in rows.items() if is_proposed(p, days)]
+
+    if list_only:
+        for row in rows:
+            typer.echo(f"{'✓' if row in proposed else ' '} {row}")
+        return
+    if not rows:
+        typer.echo("Nothing to remove.")
+        return
+
+    height = min(len(rows), max(os.get_terminal_size().lines - 6, 5))
+    picked = subprocess.run(
+        [
+            "gum", "choose", "--no-limit", f"--height={height}",
+            f"--header=Uninstall which? Least recently used first; ✓ = unused for {days}+ days",
+            f"--selected={','.join(proposed)}",
+        ],
+        input="\n".join(rows),
+        stdout=subprocess.PIPE,
+        text=True,
+        check=False,
+    )  # fmt: skip
+    chosen = [rows[line] for line in picked.stdout.splitlines() if line in rows]
+    if picked.returncode or not chosen:
+        typer.echo("Nothing removed.")
+        return
+
+    # Formulae and casks can share a name, so say which is meant. Casks go one
+    # at a time so that one with a broken uninstaller doesn't block the rest.
+    batches = [("--cask", [p.name]) for p in chosen if p.kind == "cask"]
+    if formulae := [p.name for p in chosen if p.kind == "brew"]:
+        batches.insert(0, ("--formula", formulae))
+    for flag, names in batches:
+        preview = output("brew", "uninstall", "--dry-run", flag, *names)
+        # Drop the list of every file; keep the packages and orphaned dependencies.
+        typer.echo("\n".join(x for x in preview.splitlines() if x and x[0] != "/"))
+
+    size = human_size(sum(p.size_kb for p in chosen))
+    question = f"Uninstall {len(chosen)} package(s), about {size}?"
+    if any("in Brewfile" in p.notes for p in chosen):
+        question += " Their Brewfile entries go too."
+    if subprocess.run(
+        ["gum", "confirm", "--default=false", question], check=False
+    ).returncode:
+        typer.echo("Nothing removed.")
+        return
+
+    failed = False
+    for flag, names in batches:
+        failed |= (
+            subprocess.run(["brew", "uninstall", flag, *names], check=False).returncode
+            != 0
+        )
+    remove_from_brewfiles([p for p in chosen if not p.roots[0].exists()])
+    if failed:
+        raise typer.Exit(1)
+
+
+if __name__ == "__main__":
+    typer.run(main)

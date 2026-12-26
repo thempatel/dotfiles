@@ -29,8 +29,6 @@ targets:
     target: "~/.config/nvim"
   - source: "gh-dash"
     target: "~/.config/gh-dash"
-  - source: "codex"
-    target: "~/.codex/hooks"
   - source: "herdr-app"
     target: "~/.config/herdr-app"
     # The Herdr app doesn't load a mod whose folder is a symlink.

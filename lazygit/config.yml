@@ -12,6 +12,9 @@ git:
   diffRenderers:
     - command: delta --dark --paging=never --line-numbers
     - command: delta --dark --paging=never --line-numbers --side-by-side
+update:
+  # mise pins the version, so don't remind me about new releases.
+  method: never
 customCommands:
   - key: "G"
     command: "gh pr view -w {{.SelectedLocalBranch.Name}}"

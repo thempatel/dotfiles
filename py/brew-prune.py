@@ -14,11 +14,16 @@ Last use is the newest of:
 
 Upgrading replaces those files, which loses their access times, so
 "installed" means "unknown before this date", not "never used".
+
+Only top-level packages are listed. The indented line under one names the
+dependencies nothing else needs: brew removes them along with it, and the size
+shown includes them.
 """
 
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import time
@@ -55,6 +60,7 @@ class Package:
     bins: list[Path] = field(default_factory=list)
     libs: list[Path] = field(default_factory=list)
     apps: list[Path] = field(default_factory=list)
+    deps: list[str] = field(default_factory=list)  # needed by nothing else
     size_kb: int = 0
     last: float = 0
     source: str = ""
@@ -73,10 +79,35 @@ def output(*cmd: str) -> str:
     return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
 
 
+def exclusive_deps(formulae: list[dict]) -> dict[str, list[str]]:
+    """For each formula, the dependencies brew would autoremove with it."""
+    names = {}
+    for f in formulae:
+        for alias in (f["name"], f["full_name"], *f["aliases"], *f["oldnames"]):
+            names[alias] = f["full_name"]
+
+    needs, requested = {}, set()
+    for f in formulae:
+        keg = f["installed"][-1]
+        deps = [d["full_name"] for d in keg.get("runtime_dependencies") or []]
+        needs[f["full_name"]] = {names[d] for d in deps if d in names}
+        if keg.get("installed_on_request"):
+            requested.add(f["full_name"])
+
+    # runtime_dependencies is already recursive, so one level is enough.
+    return {
+        name: sorted(
+            deps - requested - set().union(*(needs[r] for r in requested - {name}))
+        )
+        for name, deps in needs.items()
+    }
+
+
 def load_packages(prefix: Path) -> list[Package]:
     # Only leaves: anything else is needed by another package.
     leaves = set(output("brew", "leaves").split())
     info = json.loads(output("brew", "info", "--json=v2", "--installed"))
+    deps = exclusive_deps(info["formulae"])
     packages = []
 
     for f in info["formulae"]:
@@ -88,7 +119,10 @@ def load_packages(prefix: Path) -> list[Package]:
             kind="brew",
             installed=max((i.get("time") or 0 for i in f["installed"]), default=0),
             roots=[prefix / "Cellar" / f["name"]],
+            deps=deps[f["full_name"]],
         )
+        if not f["installed"][-1].get("installed_on_request"):
+            p.notes.append("leftover dependency")
         for sub in ("bin", "sbin"):
             if (keg / sub).is_dir():
                 p.bins += [b for b in (keg / sub).iterdir() if p.owns(b)]
@@ -206,6 +240,10 @@ def measure(packages: list[Package]) -> None:
             p.notes.append("mise has it too")
 
     roots = {str(r): p for p in packages for r in p.roots if r.exists()}
+    cellar = Path(output("brew", "--cellar").strip())
+    for p in packages:
+        for dep in p.deps:
+            roots[str(cellar / dep.rsplit("/", 1)[-1])] = p
     # du exits non-zero if it can't read some file; the totals are still usable.
     sizes = subprocess.run(
         ["du", "-sk", *roots], capture_output=True, text=True, check=False
@@ -254,7 +292,23 @@ def label(p: Package, width: int) -> str:
     date = datetime.fromtimestamp(p.last).strftime("%Y-%m-%d") if p.last else "unknown"
     row = f"{p.name:<{width}}  {date:<10}  {p.source:<9}  {human_size(p.size_kb):>7}"
     notes = (["cask"] if p.kind == "cask" else []) + p.notes
-    return f"{row}  {' · '.join(notes)}".rstrip()
+    row = f"{row}  {' · '.join(notes)}".rstrip()
+    if p.deps:
+        # Leave room for gum's cursor and tick, so the line never wraps.
+        room = max(shutil.get_terminal_size().columns - 6, 20)
+        line = f"    └ {' '.join(p.deps)}"
+        row += "\n" + (line if len(line) <= room else line[: room - 1] + "…")
+    return row
+
+
+def page_size(rows: list[str], lines: int) -> int:
+    """Most items per gum page such that every page fits in this many lines."""
+    heights = [row.count("\n") + 1 for row in rows]
+    for size in range(len(rows), 1, -1):
+        pages = range(0, len(rows), size)
+        if all(sum(heights[i : i + size]) <= lines for i in pages):
+            return size
+    return 1
 
 
 def main(
@@ -282,19 +336,23 @@ def main(
         typer.echo("Nothing to remove.")
         return
 
-    height = min(len(rows), max(os.get_terminal_size().lines - 6, 5))
+    height = page_size(list(rows), shutil.get_terminal_size().lines - 6)
     picked = subprocess.run(
         [
             "gum", "choose", "--no-limit", f"--height={height}",
             f"--header=Uninstall which? Least recently used first; ✓ = unused for {days}+ days",
             f"--selected={','.join(proposed)}",
+            # Items can span two lines, so separate them with a blank one.
+            "--input-delimiter=\n\n", "--output-delimiter=\n\n",
         ],
-        input="\n".join(rows),
+        input="\n\n".join(rows),
         stdout=subprocess.PIPE,
         text=True,
         check=False,
     )  # fmt: skip
-    chosen = [rows[line] for line in picked.stdout.splitlines() if line in rows]
+    chosen = [
+        rows[line] for line in picked.stdout.rstrip("\n").split("\n\n") if line in rows
+    ]
     if picked.returncode or not chosen:
         typer.echo("Nothing removed.")
         return

@@ -26,9 +26,12 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 
 import typer
@@ -70,13 +73,36 @@ class Package:
         if when > self.last:
             self.last, self.source = when, source
 
+    @cached_property
+    def real_roots(self) -> list[Path]:
+        return [r.resolve() for r in self.roots]
+
     def owns(self, path: Path) -> bool:
         real = path.resolve()
-        return any(real.is_relative_to(r.resolve()) for r in self.roots)
+        return any(real.is_relative_to(r) for r in self.real_roots)
 
 
 def output(*cmd: str) -> str:
     return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+
+
+def spin(title: str, *cmd: str, check: bool = True) -> str:
+    """Like output(), with a spinner on stderr while the command runs."""
+    tty = sys.stderr.isatty()
+    if tty:
+        cmd = ("gum", "spin", "--show-stdout", f"--title={title}", "--", *cmd)
+    try:
+        done = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, check=False)
+    finally:
+        if tty:
+            # On Ctrl-C gum leaves its line behind and the cursor hidden.
+            sys.stderr.write("\r\033[K\033[?25h")
+            sys.stderr.flush()
+    if done.returncode == 130:
+        raise typer.Exit(130)
+    if check:
+        done.check_returncode()
+    return done.stdout
 
 
 def exclusive_deps(formulae: list[dict]) -> dict[str, list[str]]:
@@ -105,8 +131,18 @@ def exclusive_deps(formulae: list[dict]) -> dict[str, list[str]]:
 
 def load_packages(prefix: Path) -> list[Package]:
     # Only leaves: anything else is needed by another package.
-    leaves = set(output("brew", "leaves").split())
-    info = json.loads(output("brew", "info", "--json=v2", "--installed"))
+    with ThreadPoolExecutor() as pool:
+        listing = pool.submit(output, "brew", "leaves")
+        info = json.loads(
+            spin(
+                "Reading installed packages…",
+                "brew",
+                "info",
+                "--json=v2",
+                "--installed",
+            )
+        )
+        leaves = set(listing.result().split())
     deps = exclusive_deps(info["formulae"])
     packages = []
 
@@ -208,10 +244,13 @@ def measurable(p: Package) -> bool:
 
 def measure(packages: list[Package]) -> None:
     typed = atuin_last_used()
-    running = [
-        Path(p) for p in output("ps", "-axo", "comm=").splitlines() if p[:1] == "/"
-    ]
-    running = [p.resolve() for p in running]
+    # Every folder that has a running process somewhere under it.
+    running = {
+        folder
+        for path in set(output("ps", "-axo", "comm=").splitlines())
+        if path.startswith("/")
+        for folder in Path(path).resolve().parents
+    }
     brewfile = brewfile_entries()
 
     for p in packages:
@@ -226,7 +265,7 @@ def measure(packages: list[Package]) -> None:
                 p.saw(atime, "used")
         for app in p.apps:
             p.saw(app_last_opened(app), "opened")
-        if any(p.owns(r) for r in running):
+        if not running.isdisjoint(p.real_roots):
             p.saw(time.time(), "running")
 
         if (p.kind, p.name) in brewfile:
@@ -245,9 +284,7 @@ def measure(packages: list[Package]) -> None:
         for dep in p.deps:
             roots[str(cellar / dep.rsplit("/", 1)[-1])] = p
     # du exits non-zero if it can't read some file; the totals are still usable.
-    sizes = subprocess.run(
-        ["du", "-sk", *roots], capture_output=True, text=True, check=False
-    ).stdout
+    sizes = spin("Measuring sizes…", "du", "-sk", *roots, check=False)
     for line in sizes.splitlines():
         kb, root = line.split("\t", 1)
         roots[root].size_kb += int(kb)
@@ -363,7 +400,10 @@ def main(
     if formulae := [p.name for p in chosen if p.kind == "brew"]:
         batches.insert(0, ("--formula", formulae))
     for flag, names in batches:
-        preview = output("brew", "uninstall", "--dry-run", flag, *names)
+        preview = spin(
+            "Checking what brew would remove…",
+            "brew", "uninstall", "--dry-run", flag, *names,
+        )  # fmt: skip
         # Drop the list of every file; keep the packages and orphaned dependencies.
         typer.echo("\n".join(x for x in preview.splitlines() if x and x[0] != "/"))
 

@@ -396,13 +396,19 @@ def main(
 
     # Formulae and casks can share a name, so say which is meant. Casks go one
     # at a time so that one with a broken uninstaller doesn't block the rest.
-    batches = [("--cask", [p.name]) for p in chosen if p.kind == "cask"]
+    # If the app was deleted by hand its uninstall script went with it, and brew
+    # only skips a missing script with --force.
+    batches = [
+        (["--cask"] + ["--force"] * ("app already deleted" in p.notes), [p.name])
+        for p in chosen
+        if p.kind == "cask"
+    ]
     if formulae := [p.name for p in chosen if p.kind == "brew"]:
-        batches.insert(0, ("--formula", formulae))
-    for flag, names in batches:
+        batches.insert(0, (["--formula"], formulae))
+    for flags, names in batches:
         preview = spin(
             "Checking what brew would remove…",
-            "brew", "uninstall", "--dry-run", flag, *names,
+            "brew", "uninstall", "--dry-run", *flags, *names,
         )  # fmt: skip
         # Drop the list of every file; keep the packages and orphaned dependencies.
         typer.echo("\n".join(x for x in preview.splitlines() if x and x[0] != "/"))
@@ -418,9 +424,11 @@ def main(
         return
 
     failed = False
-    for flag, names in batches:
+    for flags, names in batches:
         failed |= (
-            subprocess.run(["brew", "uninstall", flag, *names], check=False).returncode
+            subprocess.run(
+                ["brew", "uninstall", *flags, *names], check=False
+            ).returncode
             != 0
         )
     remove_from_brewfiles([p for p in chosen if not p.roots[0].exists()])

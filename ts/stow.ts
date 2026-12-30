@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env dev-node
 
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import * as fs from 'node:fs';

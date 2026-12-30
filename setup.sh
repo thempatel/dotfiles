@@ -52,6 +52,13 @@ run_mise() {
 }
 
 run_npm() {
+  export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+  # nvm.sh returns non-zero from internal checks, which `set -e` would exit on.
+  set +e
+  source "$NVM_DIR/nvm.sh"
+  set -e
+  # Installs and switches to the Node in .nvmrc, which dev-node runs.
+  nvm install
   npm install
 }
 

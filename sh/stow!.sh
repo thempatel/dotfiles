@@ -7,4 +7,8 @@ if [[ -z $DOTFILES_HOME ]]; then
   exit 1
 fi
 
+if ! which dev-node > /dev/null; then
+  export PATH="${PATH}:${DOTFILES_HOME}/bin"
+fi
+
 $DOTFILES_HOME/ts/stow.ts "$@"

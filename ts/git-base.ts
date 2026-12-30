@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env dev-node
 
 import { spawnSync } from 'node:child_process';
 import { errFromStdErr, toString } from './lib/utils.ts';

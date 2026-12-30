@@ -1,8 +1,11 @@
-#!/usr/bin/env dev-deno
+#!/usr/bin/env node
 
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { Command } from 'commander';
-import * as path from '@std/path';
-import { parse as parseYaml } from '@std/yaml';
+import { parse as parseYaml } from 'yaml';
 
 type Stowable = {
   source: string;
@@ -28,22 +31,20 @@ type RegisteredProject = {
   config: StowConfig;
 };
 
-const REGISTRY_DIR = path.join(Deno.env.get('HOME')!, '.config', 'mystow');
+const REGISTRY_DIR = path.join(os.homedir(), '.config', 'mystow');
 
 function getBin(name: string): string {
-  const command = new Deno.Command('which', {
-    args: [name],
-  }).outputSync();
+  const command = spawnSync('which', [name], { encoding: 'utf8' });
 
-  if (!command.success) {
+  if (command.status !== 0) {
     throw new Error(`${name} not on path`);
   }
 
-  return new TextDecoder().decode(command.stdout).trim();
+  return command.stdout.trim();
 }
 
 function resolveTilde(filePath: string): string {
-  const home = Deno.env.get('HOME');
+  const home = process.env.HOME;
   if (!home) {
     throw new Error('HOME environment variable not set');
   }
@@ -60,7 +61,7 @@ function resolveTilde(filePath: string): string {
 }
 
 function loadConfig(configPath: string): StowConfig {
-  const content = Deno.readTextFileSync(configPath);
+  const content = fs.readFileSync(configPath, 'utf8');
   const config = parseYaml(content) as StowConfig;
 
   if (!config.targets || !Array.isArray(config.targets)) {
@@ -98,7 +99,7 @@ function expandTargets(config: StowConfig): Stowable[] {
 }
 
 function getDefaultConfigPath(): string {
-  const dotfilesHome = Deno.env.get('DOTFILES_HOME');
+  const dotfilesHome = process.env.DOTFILES_HOME;
   if (!dotfilesHome) {
     throw new Error(
       'DOTFILES_HOME environment variable not set and no config file provided',
@@ -108,9 +109,9 @@ function getDefaultConfigPath(): string {
 }
 
 function getConfigPath(): string {
-  const localConfig = path.join(Deno.cwd(), 'stow.yaml');
+  const localConfig = path.join(process.cwd(), 'stow.yaml');
   try {
-    Deno.statSync(localConfig);
+    fs.statSync(localConfig);
     return localConfig;
   } catch {
     return getDefaultConfigPath();
@@ -126,7 +127,7 @@ function stow(
   del: boolean,
   dryRun = false,
   pipe = false,
-): Deno.CommandOutput {
+): SpawnSyncReturns<string> {
   // GNU stow only accepts single-level package names, so for multi-level
   // sources like "configs/ssh", use the parent as cwd and basename as package
   const stowDir = path.join(root, path.dirname(source));
@@ -135,15 +136,15 @@ function stow(
   const resolvedTarget = resolveTilde(target);
 
   try {
-    Deno.statSync(resolved);
+    fs.statSync(resolved);
   } catch {
     throw new Error(`source ${resolved} not found`);
   }
 
   try {
-    Deno.statSync(resolvedTarget);
+    fs.statSync(resolvedTarget);
   } catch {
-    Deno.mkdirSync(resolvedTarget, { recursive: true, mode: 0o755 });
+    fs.mkdirSync(resolvedTarget, { recursive: true, mode: 0o755 });
   }
 
   const args = [
@@ -172,16 +173,12 @@ function stow(
     args.splice(idx, 1, '-D');
   }
 
-  const stdio = pipe ? 'piped' as const : 'inherit' as const;
-  const command = new Deno.Command(STOW_BIN, {
-    args,
+  const result = spawnSync(STOW_BIN, args, {
     cwd: stowDir,
-    stdout: stdio,
-    stderr: stdio,
+    encoding: 'utf8',
+    stdio: pipe ? 'pipe' : 'inherit',
   });
-
-  const result = command.outputSync();
-  if (!result.success) {
+  if (result.status !== 0) {
     throw new Error(`stow failed`);
   }
   return result;
@@ -195,37 +192,37 @@ function registerProject(configPath: string, name?: string): void {
 
   const projectName = name || path.basename(path.dirname(resolved));
 
-  Deno.mkdirSync(REGISTRY_DIR, { recursive: true });
+  fs.mkdirSync(REGISTRY_DIR, { recursive: true });
 
   const linkPath = path.join(REGISTRY_DIR, projectName);
 
   // Remove existing symlink if present
   try {
-    Deno.lstatSync(linkPath);
-    Deno.removeSync(linkPath);
+    fs.lstatSync(linkPath);
+    fs.unlinkSync(linkPath);
   } catch {
     // doesn't exist, that's fine
   }
 
-  Deno.symlinkSync(resolved, linkPath);
+  fs.symlinkSync(resolved, linkPath);
   console.log(`Registered "${projectName}" -> ${resolved}`);
 }
 
 function listRegisteredProjects(): RegisteredProject[] {
   try {
-    Deno.statSync(REGISTRY_DIR);
+    fs.statSync(REGISTRY_DIR);
   } catch {
     return [];
   }
 
   const projects: RegisteredProject[] = [];
 
-  for (const entry of Deno.readDirSync(REGISTRY_DIR)) {
+  for (const entry of fs.readdirSync(REGISTRY_DIR, { withFileTypes: true })) {
     const linkPath = path.join(REGISTRY_DIR, entry.name);
     try {
-      const configPath = Deno.readLinkSync(linkPath);
+      const configPath = fs.readlinkSync(linkPath);
       // Validate symlink target exists
-      Deno.statSync(configPath);
+      fs.statSync(configPath);
       const config = loadConfig(configPath);
       projects.push({
         name: entry.name,
@@ -246,8 +243,7 @@ function isStowed(root: string, stowable: Stowable): boolean {
   // Dry-run a restow: stow emits UNLINK lines for already-stowed items
   try {
     const result = stow(root, stowable, false, false, true, true);
-    const output = new TextDecoder().decode(result.stderr);
-    return output.includes('UNLINK:');
+    return result.stderr.includes('UNLINK:');
   } catch {
     return false;
   }
@@ -388,7 +384,7 @@ async function main() {
       registerProject(configPath, name);
     });
 
-  await program.parseAsync(Deno.args, { from: 'user' });
+  await program.parseAsync(process.argv.slice(2), { from: 'user' });
 }
 
 await main();

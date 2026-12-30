@@ -11,7 +11,6 @@ if [[ -f $HOME/.bash_env ]]; then
 fi
 
 export PATH="/opt/sbox-scripts:$HOME/.local/bin:${PATH}"
-export PATH="$HOME/.deno/bin:${PATH}"
 export CLAUDE_CONFIG_DIR="$HOME/.claude"
 
 sbox-bootstrap() {

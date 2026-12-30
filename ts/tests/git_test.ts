@@ -1,13 +1,14 @@
-import { assertSnapshot } from '@std/testing/snapshot';
-import * as path from '@std/path';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import { test } from 'node:test';
 import { parseGitNumStat } from '../lib/git.ts';
 
-Deno.test('parseGitNumStat', async (t) => {
-  const dataDir = path.join(path.dirname(path.fromFileUrl(import.meta.url)), 'data');
-  const numstatContent = await Deno.readTextFile(path.join(dataDir, 'numstat.txt'));
+test('parseGitNumStat', (t) => {
+  const dataDir = path.join(import.meta.dirname, 'data');
+  const numstatContent = readFileSync(path.join(dataDir, 'numstat.txt'), 'utf8');
   const lines = numstatContent.trim().split('\n');
 
   const result = parseGitNumStat(lines);
 
-  await assertSnapshot(t, result);
+  t.assert.snapshot(result);
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: ./setup.sh [section...]
-# Sections: brew mise deno pre-commit setup stow. No args runs all of them in that order.
+# Sections: brew mise pre-commit setup npm stow. No args runs all of them in that order.
 
 set -e
 export PATH="$HOME/.local/bin:$PATH"
@@ -11,7 +11,7 @@ export MISE_GLOBAL_CONFIG_ROOT="$DOTFILES_HOME"
 export MISE_GLOBAL_CONFIG_FILE="$MISE_GLOBAL_CONFIG_ROOT/mise.toml"
 export MISE_TRUSTED_CONFIG_PATHS="$MISE_GLOBAL_CONFIG_FILE"
 
-SECTIONS=(brew mise deno pre-commit setup stow)
+SECTIONS=(brew mise pre-commit setup npm stow)
 
 for section in "$@"; do
   if [[ " ${SECTIONS[*]} " != *" $section "* ]]; then
@@ -51,8 +51,8 @@ run_mise() {
   mise i
 }
 
-run_deno() {
-  deno install
+run_npm() {
+  npm install
 }
 
 run_pre-commit() {

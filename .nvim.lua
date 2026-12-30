@@ -5,7 +5,6 @@ vim.filetype.add({
     ['dot-zshenv'] = 'zsh',
     ['dot-zlogin'] = 'zsh',
     ['brewfile'] = 'bash',
-    ['dev-deno'] = 'bash',
     ['extract'] = 'bash',
     ['fetch-docs'] = 'python',
     ['fzf-rg'] = 'bash',

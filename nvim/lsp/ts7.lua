@@ -54,10 +54,6 @@ return {
   filetypes = { "typescript", "javascript", "javascriptreact", "typescriptreact" },
   root_dir = function(bufnr, on_dir)
     local fname = vim.api.nvim_buf_get_name(bufnr)
-    -- Deno projects are owned by denols; don't double-attach here.
-    if vim.fs.root(fname, { "deno.json", "deno.jsonc" }) then
-      return
-    end
     -- Anchor to the outermost project in the checkout so one server covers all
     -- of a monorepo's packages instead of one per package.
     on_dir(root.shared("ts7", fname, MARKERS) or vim.fs.dirname(fname))

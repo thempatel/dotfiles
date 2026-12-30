@@ -1,13 +1,16 @@
-#!/usr/bin/env dev-deno
+#!/usr/bin/env node
 
+import { spawnSync } from 'node:child_process';
 import { errFromStdErr, toString } from './lib/utils.ts';
 
 function mergeBase() {
-  const { stdout, stderr, success } = new Deno.Command('git', {
-    args: ['merge-base', 'HEAD', 'main'],
-  }).outputSync();
+  const { stdout, stderr, status } = spawnSync('git', [
+    'merge-base',
+    'HEAD',
+    'main',
+  ]);
 
-  if (!success) {
+  if (status !== 0) {
     throw errFromStdErr(stderr);
   }
 
@@ -15,11 +18,13 @@ function mergeBase() {
 }
 
 function branchesForBase(base: string): string[] {
-  const { stdout, stderr, success } = new Deno.Command('git', {
-    args: ['branch', '--contains', base],
-  }).outputSync();
+  const { stdout, stderr, status } = spawnSync('git', [
+    'branch',
+    '--contains',
+    base,
+  ]);
 
-  if (!success) {
+  if (status !== 0) {
     throw errFromStdErr(stderr);
   }
 

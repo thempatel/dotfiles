@@ -79,12 +79,7 @@ export async function fetchUntrackedFiles(): Promise<string[]> {
 }
 
 export async function stageFiles(filePaths: string[]) {
-  const cmd = new Deno.Command('git', {
-    args: ['add', ...filePaths],
-    stdout: 'piped',
-    stderr: 'piped',
-  });
-  await cmd.output();
+  await runCommand('git', { args: ['add', ...filePaths] });
 }
 
 export async function getGitRoot(cwd?: string): Promise<string | undefined> {

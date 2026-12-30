@@ -8,6 +8,14 @@ BIN_DIR="$LSP_DIR/bin"
 
 mkdir -p "$BIN_DIR"
 
+# Use the Node that 01-nvm.sh installed. nvm trips `set -eu`, so turn it off
+# while nvm runs.
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+set +eu
+source "$NVM_DIR/nvm.sh"
+nvm use --silent "$(cat "$ROOT_DIR/.nvmrc")"
+set -eu
+
 echo "==> Installing npm LSP servers"
 npm install --prefix "$LSP_DIR"
 
